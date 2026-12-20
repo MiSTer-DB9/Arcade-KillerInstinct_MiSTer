@@ -906,6 +906,19 @@ ki_memory_bridge memory_bridge
 	.debug_main_write_count()
 );
 
+// [MiSTer-DB9 BEGIN] - SDRAM reset synchroniser (fork carry of a fix proposed upstream)
+// pll_locked is asynchronous to every PLL output. Used raw as the SDRAM
+// chain's reset, its release reached the synchronous clear and the clock
+// enable of ki_sdram_x2's words_left on different clk_sdram_ctl edges in some
+// placements. The register then loaded words_left - 1 = 31, req_ready stayed
+// low and sdram_ready never rose, so the ROM download stalled on its first
+// word. Registered on clk_core the release is a timed path, and every
+// register it feeds sees it on the same edge.
+reg [1:0] sdram_reset_sync = 2'b11;
+always @(posedge clk_core) sdram_reset_sync <= {sdram_reset_sync[0], ~pll_locked};
+wire sdram_reset = sdram_reset_sync[1];
+// [MiSTer-DB9 END]
+
 // ki_sdram_x2 lives inside the adapter and packs the controller's 16-bit beats
 // into the 32 bits clk_core expects. clk_sdram_ctl runs at twice clk_core, so
 // a 32-bit beat comes out every clk_core cycle.
@@ -913,7 +926,9 @@ ki_sdram_adapter sdram_adapter
 (
 	.clk(clk_core),
 	.clk2x(clk_sdram_ctl),
-	.reset(~pll_locked),
+	// [MiSTer-DB9 BEGIN] - synchronised SDRAM reset (was ~pll_locked)
+	.reset(sdram_reset),
+	// [MiSTer-DB9 END]
 	.request_address(bridge_sdram_address),
 	.request_write_data(bridge_sdram_write_data),
 	.request_byte_enable(bridge_sdram_byte_enable),
@@ -963,7 +978,9 @@ ki_sdram_burst #(
 	.STARTUP_CYCLES(15'd12000), .REFRESH_PERIOD(13'd730)
 ) sdram_controller
 (
-	.init(~pll_locked),
+	// [MiSTer-DB9 BEGIN] - synchronised SDRAM reset (was ~pll_locked)
+	.init(sdram_reset),
+	// [MiSTer-DB9 END]
 	.clk(clk_sdram_ctl), .clk_cap(clk_sdram_cap),
 	.SDRAM_DQ(SDRAM_DQ),
 	.SDRAM_A(SDRAM_A),
